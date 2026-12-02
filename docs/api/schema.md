@@ -23,8 +23,24 @@ Each table below is named by its `column_map` key.
 | --- | --- | --- |
 | `subject` | Patient identifier | Required |
 | `spell_identifier` | Spell identifier within patient | Required |
-| `admission_date` | Admission date; admission cutoff and diagnosis date fallback | Required |
-| `discharge_date` | Discharge date; default cutoff | Required |
+| `admission_date` | Admission date; admission cutoffs; diagnosis date fallback with `date_fallback="admission"` | Required |
+| `discharge_date` | Discharge date; default cutoff and default diagnosis date fallback | Required |
+
+</div>
+
+<div class="schema-table schema-cohort" markdown>
+
+### `spells` (optional)
+
+All of the patients' spells, passed as `spells_df`. Used only to date
+undated diagnoses.
+
+| Canonical field | Meaning | Status |
+| --- | --- | --- |
+| `subject` | Patient identifier | Required |
+| `spell_identifier` | Spell identifier within patient | Required |
+| `admission_date` | Admission date; fallback with `date_fallback="admission"` | Required with that option |
+| `discharge_date` | Discharge date; default diagnosis date fallback | Required by default |
 
 </div>
 
@@ -35,10 +51,10 @@ Each table below is named by its `column_map` key.
 | Canonical field | Meaning | Status |
 | --- | --- | --- |
 | `subject` | Patient identifier | Required |
-| `spell_identifier` | Spell, for the admission-date fallback | Optional; enables fallback |
+| `spell_identifier` | Spell, for the spell-date fallback | Optional; enables fallback |
 | `diagnosis_code_icd` | ICD-10 diagnosis code | At least one diagnosis code field required |
 | `diagnosis_code_snomed` | SNOMED CT diagnosis code | At least one diagnosis code field required |
-| `diagnosis_date` | Recorded diagnosis date | Optional; falls back to admission date |
+| `diagnosis_date` | Recorded diagnosis date | Optional; falls back to the spell's admission or discharge date |
 | `diagnosis_desc_icd` | ICD-10 description | Optional |
 | `diagnosis_desc_snomed` | SNOMED CT description | Optional |
 
@@ -84,7 +100,9 @@ The pipeline raises a `ValueError` when:
 - a required field is missing (the message names the table and suggests `column_map`)
 - `column_map` names an unknown table or field, maps two fields to the same
   column, or names a column that isn't in the table
-- `cutoff` is not `"admission"` or `"discharge"`
+- `cutoff` is not `"admission"`, `"admission_24h"` or `"discharge"`
+- `date_fallback` is not `"admission"` or `"discharge"`, or `spells_df` lacks
+  the date column it needs
 
 ## Functions
 

@@ -118,20 +118,30 @@ there:
 ### Missing diagnosis dates
 
 A diagnosis with no date can't be compared to a cutoff. When the diagnoses
-table includes `spell_identifier`, a missing date is replaced with **the
-admission date of that diagnosis's spell**, taken from the cohort. That's a
-reasonable estimate: the diagnosis was recorded during that admission, so the
-condition was known by then.
+table includes `spell_identifier`, a missing date is replaced with a date of
+**that diagnosis's spell**: by default its discharge date, or its admission
+date with `date_fallback="admission"`. The spell dates come from `spells_df`
+if you pass it, otherwise from the cohort.
 
-Without `spell_identifier`, or if the spell isn't in the cohort, diagnoses
-without a date are left out.
+Which date to use:
 
-!!! warning "Spells outside the cohort lose their undated diagnoses"
-    If your cohort holds only some of each patient's spells, undated
-    diagnoses from their other admissions are dropped, and comorbidities are
-    underestimated. Pull spell IDs, admission and discharge dates for **all**
-    of your patients' spells; see
-    [Prepare iCARE tables](../how-to/prepare-icare-tables.md).
+- `"discharge"` (default): ICD-10 codes are usually assigned by clinical
+  coders at the end of the stay, so this is closer to when the code was
+  recorded. It is the more cautious choice for earlier spells: a code only
+  counts once the spell it was recorded in has ended.
+- `"admission"`: the earliest the condition could have been known in that
+  stay. This was the behaviour before version 0.2.0.
+
+Without `spell_identifier`, or if the spell isn't in `spells_df` (or the
+cohort), diagnoses without a date are left out. The pipeline logs a warning
+with the number of diagnosis rows that had no usable date.
+
+!!! warning "Pass dates for all of your patients' spells"
+    If your cohort holds only some of each patient's spells and you don't
+    pass `spells_df`, undated diagnoses from their other admissions are
+    dropped, and comorbidities are underestimated. Pull spell IDs, admission
+    and discharge dates for **all** of your patients' spells and pass them as
+    `spells_df`; see [Prepare iCARE tables](../how-to/prepare-icare-tables.md).
 
 ## Choosing a cutoff
 
@@ -141,7 +151,14 @@ on the cutoff date itself is excluded.
 | `cutoff` | Evidence counted | Gains | Loses |
 |---|---|---|---|
 | `"discharge"` (default) | Before discharge, including during the stay | Long-standing conditions first coded during this admission | May include conditions that started during the stay |
+| `"admission_24h"` | Before admission + 24 hours | Conditions recorded early in the stay, most likely pre-existing | Long-standing conditions first coded later in the stay; may include a little of what started in the first day |
 | `"admission"` | Before admission only | Only what was known when the patient arrived | Long-standing conditions first coded during this admission |
+
+`"admission_24h"` is a middle ground. It mostly matters for timed evidence
+(prescriptions, problems, dated diagnoses): medicines charted on the first
+day, for example, usually reflect conditions the patient arrived with. If the
+admission date has no time, admission + 24 hours means "on or before the
+admission day".
 
 !!! warning "Use an admission cutoff for prediction models"
     If the comorbidities are features in a model that predicts an outcome of
@@ -157,13 +174,26 @@ Whichever you choose, report it in your methods.
 
 ### How the cutoff interacts with the date fallback
 
-Diagnoses from the **current** spell that had no date are given that spell's
-admission date. With `cutoff="admission"`, that date is not *before*
-admission, so these diagnoses are excluded. That's intended: they were
-recorded during the stay. With `cutoff="discharge"` they count.
+Undated diagnoses from the **current** spell are given one of its own dates:
 
-Undated diagnoses from **earlier** spells in the cohort get the earlier
-admission date, so they count with either cutoff.
+| `date_fallback` | `"admission"` cutoff | `"admission_24h"` cutoff | `"discharge"` cutoff |
+|---|---|---|---|
+| `"discharge"` (default) | Excluded | Excluded, unless the stay is under 24 hours | Counted (see below) |
+| `"admission"` | Excluded (dated on the cutoff) | Counted | Counted |
+
+With a discharge fallback and the discharge cutoff, these codes would fall
+exactly on the cutoff and be excluded. Because they belong to the spell being
+scored, they are counted anyway.
+
+!!! note "Admission fallback with the 24-hour cutoff"
+    With `date_fallback="admission"`, every undated code from the current
+    spell is dated on the admission day, so `"admission_24h"` counts all of
+    them, just like `"discharge"`. Keep the default discharge fallback if you
+    want the 24-hour cutoff to leave out diagnoses coded during the stay.
+
+Undated diagnoses from **earlier** spells get that spell's admission or
+discharge date, so they count with any cutoff as long as that spell ended (or,
+with the admission fallback, began) before the cutoff.
 
 ## Dates and identifiers
 

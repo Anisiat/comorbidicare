@@ -112,7 +112,7 @@ def test_single_diagnosis_code_system_and_admission_fallback(cohort_df, code_col
 def test_pipeline_has_only_one_column_configuration_api():
     assert list(inspect.signature(build_comorbidity_table).parameters) == [
         "cohort_df", "diagnoses_df", "prescriptions_df", "problems_df",
-        "cci_score", "column_map", "cutoff",
+        "cci_score", "column_map", "cutoff", "spells_df", "date_fallback",
     ]
 
 
@@ -244,3 +244,162 @@ def test_duplicate_diagnoses_of_same_comorbidity_collapse_to_single_flag_per_spe
     assert result.loc["A1", "cci_score"] == 1
     assert result.loc["A2", "myocardial_infarction"] == 1
     assert result.loc["A2", "cci_score"] == 1
+
+
+# --- date_fallback="discharge" (issue #8) -----------------------------------
+
+def _two_spell_history():
+    """Cohort spell B (June); earlier spell A (Jan) is outside the cohort."""
+    cohort = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["B"],
+        "admission_date": ["2025-06-01"], "discharge_date": ["2025-06-10"],
+    })
+    spells = pd.DataFrame({
+        "subject": ["s1", "s1"], "spell_identifier": ["A", "B"],
+        "admission_date": ["2025-01-01", "2025-06-01"],
+        "discharge_date": ["2025-01-10", "2025-06-10"],
+    })
+    return cohort, spells
+
+
+def test_discharge_fallback_dates_previous_spell_codes_at_its_discharge():
+    cohort, spells = _two_spell_history()
+    # Readmitted on the earlier spell's discharge day: the code is not yet
+    # "before" this admission with a discharge fallback, but is with admission.
+    cohort["admission_date"] = ["2025-01-10"]
+    spells.loc[1, "admission_date"] = "2025-01-10"
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A"],
+        "diagnosis_code_icd": ["I21"], "diagnosis_date": [None],
+    })
+    kwargs = dict(diagnoses_df=diagnoses, spells_df=spells, cutoff="admission")
+    assert build_comorbidity_table(
+        cohort, date_fallback="admission", **kwargs,
+    ).loc[0, "myocardial_infarction"] == 1
+    # Default is the discharge fallback.
+    assert build_comorbidity_table(cohort, **kwargs).loc[0, "myocardial_infarction"] == 0
+
+
+@pytest.mark.parametrize("cutoff, expected", [
+    ("admission", 0), ("admission_24h", 0), ("discharge", 1),
+])
+def test_discharge_fallback_counts_own_spell_codes_only_at_discharge_cutoff(cutoff, expected):
+    cohort, spells = _two_spell_history()
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["B"],
+        "diagnosis_code_icd": ["I21"], "diagnosis_date": [None],
+    })
+    result = build_comorbidity_table(
+        cohort, diagnoses_df=diagnoses, spells_df=spells,
+        cutoff=cutoff, date_fallback="discharge",
+    )
+    assert result.loc[0, "myocardial_infarction"] == expected
+
+
+def test_discharge_fallback_does_not_count_later_spells():
+    cohort, spells = _two_spell_history()
+    cohort = spells.iloc[[0]].copy()  # score the January spell
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["B"],  # coded in June
+        "diagnosis_code_icd": ["I21"], "diagnosis_date": [None],
+    })
+    result = build_comorbidity_table(
+        cohort, diagnoses_df=diagnoses, spells_df=spells, date_fallback="discharge",
+    )
+    assert result.loc[0, "myocardial_infarction"] == 0
+
+
+def test_invalid_date_fallback_rejected(cohort_df, raw_problems_df):
+    with pytest.raises(ValueError, match="date_fallback must be"):
+        build_comorbidity_table(cohort_df, problems_df=raw_problems_df, date_fallback="other")
+
+
+# --- cutoff="admission_24h" (issue #7) --------------------------------------
+
+@pytest.mark.parametrize("evidence_time, cutoff, expected", [
+    ("2025-06-01 20:00", "admission", 0),
+    ("2025-06-01 20:00", "admission_24h", 1),
+    ("2025-06-02 07:00", "admission_24h", 1),
+    ("2025-06-02 09:00", "admission_24h", 0),
+    ("2025-06-02 09:00", "discharge", 1),
+])
+def test_admission_24h_cutoff(evidence_time, cutoff, expected):
+    cohort = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A1"],
+        "admission_date": ["2025-06-01 08:00"], "discharge_date": ["2025-06-10"],
+    })
+    prescriptions = pd.DataFrame({
+        "subject": ["s1"], "medication_name_short": ["aclidinium"],
+        "order_dt_tm": [evidence_time],
+    })
+    result = build_comorbidity_table(cohort, prescriptions_df=prescriptions, cutoff=cutoff)
+    assert result.loc[0, "chronic_pulmonary_disease"] == expected
+
+
+# --- spells_df: dates for all of the patients' spells (issue #6) -----------
+def _cohort_with_earlier_noncohort_spell():
+    cohort = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["ELECTIVE"],
+        "admission_date": ["2025-06-01"], "discharge_date": ["2025-06-05"],
+    })
+    # An earlier emergency spell that is not in the cohort.
+    all_spells = pd.DataFrame({
+        "subject": ["s1", "s1"], "spell_identifier": ["EMERGENCY", "ELECTIVE"],
+        "admission_date": ["2024-01-10", "2025-06-01"],
+        "discharge_date": ["2024-01-15", "2025-06-05"],
+    })
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["EMERGENCY"],
+        "diagnosis_code_icd": ["I21"], "diagnosis_date": [None],
+    })
+    return cohort, all_spells, diagnoses
+
+
+def test_undated_diagnosis_from_noncohort_spell_is_dated_with_spells_df():
+    cohort, all_spells, diagnoses = _cohort_with_earlier_noncohort_spell()
+    without = build_comorbidity_table(cohort, diagnoses_df=diagnoses, cutoff="admission")
+    with_spells = build_comorbidity_table(
+        cohort, diagnoses_df=diagnoses, cutoff="admission", spells_df=all_spells,
+    )
+    assert without.loc[0, "myocardial_infarction"] == 0
+    assert with_spells.loc[0, "myocardial_infarction"] == 1
+    # Output still has one row per cohort spell, not per spell in spells_df.
+    assert with_spells["spell_identifier"].tolist() == ["ELECTIVE"]
+
+
+def test_spells_df_accepts_column_map():
+    cohort, all_spells, diagnoses = _cohort_with_earlier_noncohort_spell()
+    renamed = all_spells.rename(columns={"spell_identifier": "spell_id"})
+    result = build_comorbidity_table(
+        cohort, diagnoses_df=diagnoses, cutoff="admission", spells_df=renamed,
+        column_map={"spells": {"spell_identifier": "spell_id"}},
+    )
+    assert result.loc[0, "myocardial_infarction"] == 1
+
+
+def test_undated_diagnoses_are_reported(caplog):
+    cohort, all_spells, diagnoses = _cohort_with_earlier_noncohort_spell()
+    with caplog.at_level("WARNING", logger="comorbidicare.pipeline"):
+        build_comorbidity_table(cohort, diagnoses_df=diagnoses)
+    assert "1 of 1 diagnosis rows" in caplog.text
+    assert "spells_df" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="comorbidicare.pipeline"):
+        build_comorbidity_table(cohort, diagnoses_df=diagnoses, spells_df=all_spells)
+    assert "no usable date" not in caplog.text
+
+
+def test_spells_df_must_have_the_fallback_date_column():
+    cohort, spells = _two_spell_history()
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A"], "diagnosis_code_icd": ["I21"],
+    })
+    with pytest.raises(ValueError, match="spells_df needs a discharge_date"):
+        build_comorbidity_table(
+            cohort, diagnoses_df=diagnoses, spells_df=spells.drop(columns="discharge_date"),
+        )
+    # With the admission fallback, admission dates are enough.
+    build_comorbidity_table(
+        cohort, diagnoses_df=diagnoses, date_fallback="admission",
+        spells_df=spells.drop(columns="discharge_date"),
+    )

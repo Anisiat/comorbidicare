@@ -102,7 +102,8 @@ Uploads to PyPI are permanent: a version number can never be reused.
       uses `0.1.0rc1` (`rc2`, ... after fixes); set `0.1.0` for the real PyPI release
 - [x] Write `CHANGELOG.md` (release notes); set the date on release day
 - [x] Ask the SDE team how packages reach the SDE: Nexus directly, or Nexus
-      mirroring PyPI? Answer: publish to PyPI, then request each version on Nexus
+      mirroring PyPI? Answer: publish to PyPI, Nexus proxies it. If the package hasn't been
+      downloaded for 24h, Nexus fetches the newest version from PyPI (no request needed)
 - [x] Practise on TestPyPI: `0.1.0rc1` uploaded, installed in a fresh
       environment and checked (2026-11-06)
 - [x] Publish to PyPI via a GitHub Actions workflow with Trusted Publishing

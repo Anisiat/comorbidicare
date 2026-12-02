@@ -1,3 +1,5 @@
+from typing import Literal
+
 import pandas as pd
 
 from ._utils import _clean_identifier, _clean_optional_string, _parse_dates, _clean_snomed_codes
@@ -13,7 +15,9 @@ CODE_COLUMNS = {
 
 def clean_diagnoses(
     diagnoses_df: pd.DataFrame,
-    spell_admission_dates_df: pd.DataFrame | None = None,
+    spell_dates_df: pd.DataFrame | None = None,
+    *,
+    date_fallback: Literal["admission", "discharge"] = "discharge",
 ) -> pd.DataFrame:
     """Clean an iCARE diagnoses table for downstream comorbidity mapping.
 
@@ -22,19 +26,25 @@ def clean_diagnoses(
     2. Validates the input schema.
     3. Cleans available codes, descriptions and spell identifiers.
     4. Coerces invalid or absent diagnosis dates to NaT.
-    5. Uses spell admission dates as an optional fallback.
+    5. Uses spell admission or discharge dates as an optional fallback.
 
     Parameters
     ----------
     diagnoses_df : pd.DataFrame
         Raw iCARE diagnoses table.
 
-    spell_admission_dates_df : pd.DataFrame, optional
-        Optional table containing spell admission dates for approximate
-        diagnosis-date inference. If provided, it must contain:
-        "subject", "spell_identifier" and "admission_date".
-        When provided, this table replaces any existing ``admission_date``
-        column in diagnoses_df. Unmatched spells have a missing admission date.
+    spell_dates_df : pd.DataFrame, optional
+        Spell dates used to fill missing diagnosis dates. It must contain
+        "subject", "spell_identifier" and the date column chosen by
+        ``date_fallback`` ("admission_date" or "discharge_date"). Include all
+        of the patients' spells, not only the ones you are analysing. When
+        provided, this table replaces any existing column of that name in
+        diagnoses_df. Unmatched spells have a missing date.
+
+    date_fallback : {"admission", "discharge"}, default="discharge"
+        Which spell date fills a missing diagnosis date. ICD-10 codes are
+        usually assigned at the end of the stay, so "discharge" is closer to
+        when the code was recorded; "admission" is the earlier estimate.
 
     Returns
     -------
@@ -43,8 +53,9 @@ def clean_diagnoses(
 
         - ``comorbidity_date``: best available date for the diagnosis evidence.
         - ``comorbidity_date_source``: source used to derive ``comorbidity_date``.
-        - ``admission_date``: the spell's admission date, only when
-          ``spell_admission_dates_df`` is provided.
+        - ``admission_date`` or ``discharge_date`` (whichever
+          ``date_fallback`` selects): the spell's date, only when
+          ``spell_dates_df`` is provided.
 
     Notes
     -----
@@ -53,14 +64,19 @@ def clean_diagnoses(
 
     Invalid dates are converted to ``NaT``.
 
-    If spell admission dates are supplied, ``comorbidity_date`` is populated
-    using ``diagnosis_date`` where available and ``admission_date`` as a
-    fallback.
+    If spell dates are supplied, ``comorbidity_date`` is populated using
+    ``diagnosis_date`` where available and the spell's admission or discharge
+    date as a fallback.
 
     The ``comorbidity_date_source`` column indicates which source was used.
 
     A valid comorbidity date is not required and can be returned as NaT if both diagnosis and admission dates are missing.
     """
+
+    if date_fallback not in ("admission", "discharge"):
+        raise ValueError("date_fallback must be 'admission' or 'discharge'.")
+
+    fallback_col = f"{date_fallback}_date"
 
     # Normalise column names on a copy.
     df = diagnoses_df.copy()
@@ -119,9 +135,9 @@ def clean_diagnoses(
     else:
         df["diagnosis_date"] = pd.NaT
 
-    # Use spell admission dates as an optional fallback.
-    if spell_admission_dates_df is not None:
-        spell_dates = spell_admission_dates_df.copy()
+    # Use spell dates as an optional fallback.
+    if spell_dates_df is not None:
+        spell_dates = spell_dates_df.copy()
 
         spell_dates.columns = spell_dates.columns.astype(str).str.strip().str.lower()
 
@@ -130,28 +146,28 @@ def clean_diagnoses(
                 spell_dates.columns[spell_dates.columns.duplicated()].unique()
             )
             raise ValueError(
-                f"Duplicate spell admission columns after normalisation: {duplicates}"
+                f"Duplicate spell date columns after normalisation: {duplicates}"
             )
 
         required_spell_columns = {
             "subject",
             "spell_identifier",
-            "admission_date",
+            fallback_col,
         }
 
         missing = required_spell_columns - set(spell_dates.columns)
 
         if missing:
             raise ValueError(
-                f"spell_admission_dates_df is missing required columns: "
+                f"spell_dates_df is missing required columns: "
                 f"{sorted(missing)}"
             )
 
-        # Check spell id column exists in diagnoses_df if spell_admission_dates_df is provided.
+        # Check spell id column exists in diagnoses_df if spell_dates_df is provided.
         if "spell_identifier" not in df.columns:
             raise ValueError(
                 "diagnoses_df must contain 'spell_identifier' when "
-                "spell_admission_dates_df is provided."
+                "spell_dates_df is provided."
             )
 
         spell_dates["spell_identifier"] = _clean_identifier(spell_dates["spell_identifier"])
@@ -161,42 +177,42 @@ def clean_diagnoses(
         # Prevent missing spell identifiers from matching.
         spell_dates = spell_dates.dropna(subset=['subject',"spell_identifier"])
 
-        # Coerce invalid admission dates to NaT.
-        spell_dates["admission_date"] = _parse_dates(spell_dates["admission_date"])
+        # Coerce invalid spell dates to NaT.
+        spell_dates[fallback_col] = _parse_dates(spell_dates[fallback_col])
 
         # Remove any duplicate records for the same spell IDs.
         spell_dates = spell_dates.drop_duplicates(
-            subset=["subject", "spell_identifier", "admission_date"]
+            subset=["subject", "spell_identifier", fallback_col]
         )
 
         if spell_dates.duplicated(subset=["subject", "spell_identifier"]).any():
             raise ValueError(
-                "spell_admission_dates_df contains multiple records "
+                "spell_dates_df contains multiple records "
                 "for the same spell_identifier."
             )
 
-        # Use the supplied admission table as the source of admission dates.
+        # Use the supplied spell table as the source of spell dates.
         # Remove any existing column to prevent merge suffixes (_x and _y).
-        df = df.drop(columns=["admission_date"], errors="ignore")
+        df = df.drop(columns=[fallback_col], errors="ignore")
 
-        # Attach admission dates by subject and spell.
+        # Attach spell dates by subject and spell.
         df = df.merge(
-            spell_dates[['subject', 'spell_identifier', 'admission_date']],
+            spell_dates[['subject', 'spell_identifier', fallback_col]],
             on=["subject", "spell_identifier"],
             how="left",
         )
 
         # Prefer diagnosis dates and record the chosen source.
         df["comorbidity_date"] = df["diagnosis_date"].fillna(
-            df["admission_date"]
+            df[fallback_col]
         )
 
         df["comorbidity_date_source"] = "diagnosis_date"
         df.loc[
             df["diagnosis_date"].isna()
-            & df["admission_date"].notna(),
+            & df[fallback_col].notna(),
             "comorbidity_date_source",
-        ] = "spell_admission_date"
+        ] = f"spell_{fallback_col}"
 
         df.loc[
             df["comorbidity_date"].isna(),

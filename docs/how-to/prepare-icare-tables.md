@@ -38,8 +38,8 @@ extract is too big.
 
 !!! tip "Keep `spell_identifier` in the diagnoses table"
     Many iCARE diagnoses have missing `diagnosis_date`. When `spell_identifier` is
-    present, a missing date is filled with that spell's admission date from
-    the cohort table. Without it, diagnoses with no date can't be used.
+    present, a missing date is filled with that spell's admission (or
+    discharge) date. Without it, diagnoses with no date can't be used.
 
 !!! warning "Pull spell dates for **all** of your patients' spells"
     Undated diagnoses can only be dated if their spell's dates are known. If
@@ -51,13 +51,8 @@ extract is too big.
 
     So when you query iCARE, pull `spell_identifier`, `admission_date` and
     `discharge_date` for **every** spell of your patients (from
-    `icare_episodes_anon`), not only the spells you are analysing.
-
-    `build_comorbidity_table` currently takes spell dates only from the
-    cohort table ([issue #6](https://github.com/Anisiat/comorbidicare/issues/6)).
-    Until that is fixed, run the steps separately and pass the all-spells
-    table to `clean_diagnoses(spell_admission_dates_df=...)`; see
-    [Run the steps separately](run-steps-separately.md).
+    `icare_episodes_anon`), not only the spells you are analysing, and pass
+    that table to the pipeline as `spells_df` (see step 4).
 
 ## 3. Build the cohort table
 
@@ -70,6 +65,10 @@ The cohort table is the anchor and lists the patient admissions you want to scor
 | `admission_date` | Date of admission |
 | `discharge_date` | Date of discharge |
 
+Also build a **spells table** with the same four columns for **all** spells
+of the cohort's patients (see the warning above). It is only used to date
+undated diagnoses; the output still has one row per cohort spell.
+
 ## 4. Load the tables into pandas and run the pipeline
 
 The package works on pandas DataFrames and does not connect to Snowflake ❄️.
@@ -80,6 +79,7 @@ import pandas as pd
 from comorbidicare import build_comorbidity_table
 
 cohort = pd.read_csv("cohort.csv")
+all_spells = pd.read_csv("all_spells.csv")
 diagnoses = pd.read_csv("diagnoses.csv", dtype={"diagnosis_code_snomed": str})
 problems = pd.read_csv("problems.csv", dtype={"problem_code": str})
 
@@ -87,6 +87,7 @@ features = build_comorbidity_table(
     cohort_df=cohort,
     diagnoses_df=diagnoses,
     problems_df=problems,
+    spells_df=all_spells,
     cci_score=True,
 )
 ```

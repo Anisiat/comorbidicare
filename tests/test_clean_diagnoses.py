@@ -19,7 +19,7 @@ def diagnoses_df():
     return pd.DataFrame(data)
 
 @pytest.fixture
-def spell_admission_dates_df():
+def spell_dates_df():
     """
     Fixture to create a sample spell admission dates dataframe for testing.
     """
@@ -122,17 +122,17 @@ def test_diagnosis_date_coercion(diagnoses_df):
     assert pd.isna(cleaned_df.loc[1, 'diagnosis_date'])
 
 
-def test_spell_admission_dates_fallback(diagnoses_df, spell_admission_dates_df):
+def test_spell_admission_dates_fallback(diagnoses_df, spell_dates_df):
     """
     Test that spell admission dates are used as a fallback for missing diagnosis dates.
     """
     df = diagnoses_df.copy()
     df.loc[1, 'diagnosis_date'] = pd.NaT  # Set one diagnosis date to NaT
 
-    spell_admission_dates_df = spell_admission_dates_df.copy()
-    spell_admission_dates_df.loc[2, 'admission_date'] = 'invalid_date'  # Set one admission date to an invalid value
-    spell_admission_dates_df.loc[2, 'spell_identifier'] = 'C03'  # Set the spell identifier for the invalid admission date
-    cleaned_df = clean_diagnoses(df, spell_admission_dates_df=spell_admission_dates_df)
+    spell_dates_df = spell_dates_df.copy()
+    spell_dates_df.loc[2, 'admission_date'] = 'invalid_date'  # Set one admission date to an invalid value
+    spell_dates_df.loc[2, 'spell_identifier'] = 'C03'  # Set the spell identifier for the invalid admission date
+    cleaned_df = clean_diagnoses(df, spell_dates_df=spell_dates_df, date_fallback="admission")
 
     assert cleaned_df.loc[1, 'comorbidity_date'] == pd.to_datetime('2021-01-31')
     assert pd.notna(cleaned_df.loc[2, 'comorbidity_date'])  # Ensure that invalid admission date does not overwrite valid diagnosis dates
@@ -159,9 +159,9 @@ def test_missing_subject_markers_are_rejected(diagnoses_df, missing):
         clean_diagnoses(diagnoses_df)
 
 
-def test_fallback_requires_diagnosis_spell_identifier(diagnoses_df, spell_admission_dates_df):
+def test_fallback_requires_diagnosis_spell_identifier(diagnoses_df, spell_dates_df):
     with pytest.raises(ValueError, match="must contain 'spell_identifier'"):
-        clean_diagnoses(diagnoses_df.drop(columns='spell_identifier'), spell_admission_dates_df)
+        clean_diagnoses(diagnoses_df.drop(columns='spell_identifier'), spell_dates_df, date_fallback="admission")
 
 
 def test_descriptions_and_identifiers_are_cleaned(diagnoses_df):
@@ -174,10 +174,10 @@ def test_descriptions_and_identifiers_are_cleaned(diagnoses_df):
     assert result['diagnosis_desc_icd'].iloc[1:].isna().all()
 
 
-def test_supplied_admissions_replace_existing_dates(diagnoses_df, spell_admission_dates_df):
+def test_supplied_admissions_replace_existing_dates(diagnoses_df, spell_dates_df):
     diagnoses_df = diagnoses_df.drop(columns='diagnosis_date')
     diagnoses_df['admission_date'] = '1999-01-01'
-    result = clean_diagnoses(diagnoses_df, spell_admission_dates_df.iloc[:2])
+    result = clean_diagnoses(diagnoses_df, spell_dates_df.iloc[:2], date_fallback="admission")
     assert result.loc[0, 'admission_date'] == pd.Timestamp('2020-12-31')
     assert pd.isna(result.loc[2, 'admission_date'])
     assert pd.isna(result.loc[2, 'comorbidity_date'])
@@ -185,32 +185,32 @@ def test_supplied_admissions_replace_existing_dates(diagnoses_df, spell_admissio
     assert 'admission_date_y' not in result
 
 
-def test_duplicate_admissions_after_cleaning_do_not_multiply_rows(diagnoses_df, spell_admission_dates_df):
-    duplicate = spell_admission_dates_df.iloc[[0]].copy()
+def test_duplicate_admissions_after_cleaning_do_not_multiply_rows(diagnoses_df, spell_dates_df):
+    duplicate = spell_dates_df.iloc[[0]].copy()
     duplicate['spell_identifier'] = ' A01 '
     duplicate['subject'] = ' 1 '
-    result = clean_diagnoses(diagnoses_df, pd.concat([spell_admission_dates_df, duplicate]))
+    result = clean_diagnoses(diagnoses_df, pd.concat([spell_dates_df, duplicate]), date_fallback="admission")
     assert len(result) == 3
 
 
-def test_conflicting_admission_dates_are_rejected(diagnoses_df, spell_admission_dates_df):
-    duplicate = spell_admission_dates_df.iloc[[0]].copy()
+def test_conflicting_admission_dates_are_rejected(diagnoses_df, spell_dates_df):
+    duplicate = spell_dates_df.iloc[[0]].copy()
     duplicate['admission_date'] = '2020-12-30'
     with pytest.raises(ValueError, match='multiple records'):
-        clean_diagnoses(diagnoses_df, pd.concat([spell_admission_dates_df, duplicate]))
+        clean_diagnoses(diagnoses_df, pd.concat([spell_dates_df, duplicate]), date_fallback="admission")
 
 
 @pytest.mark.filterwarnings("ignore:Could not infer format:UserWarning")
-def test_invalid_dates_leave_date_and_source_missing(diagnoses_df, spell_admission_dates_df):
+def test_invalid_dates_leave_date_and_source_missing(diagnoses_df, spell_dates_df):
     diagnoses_df['diagnosis_date'] = 'invalid'
-    spell_admission_dates_df['admission_date'] = 'invalid'
-    result = clean_diagnoses(diagnoses_df, spell_admission_dates_df)
+    spell_dates_df['admission_date'] = 'invalid'
+    result = clean_diagnoses(diagnoses_df, spell_dates_df, date_fallback="admission")
     assert result['comorbidity_date'].isna().all()
     assert result['comorbidity_date_source'].isna().all()
 
 
-def test_empty_diagnoses_preserve_output_schema(diagnoses_df, spell_admission_dates_df):
-    result = clean_diagnoses(diagnoses_df.iloc[:0], spell_admission_dates_df)
+def test_empty_diagnoses_preserve_output_schema(diagnoses_df, spell_dates_df):
+    result = clean_diagnoses(diagnoses_df.iloc[:0], spell_dates_df, date_fallback="admission")
     assert result.empty
     assert {'subject', 'diagnosis_date', 'admission_date', 'comorbidity_date', 'comorbidity_date_source'} <= set(result.columns)
 
@@ -221,3 +221,28 @@ def test_duplicate_columns_error(diagnoses_df):
 
     with pytest.raises(ValueError, match="Duplicate"):
         clean_diagnoses(diagnoses)
+
+def test_discharge_fallback_is_the_default():
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A"],
+        "diagnosis_code_icd": ["I21"], "diagnosis_date": [None],
+    })
+    spells = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A"],
+        "admission_date": ["2025-01-01"], "discharge_date": ["2025-01-10"],
+    })
+    result = clean_diagnoses(diagnoses, spells)  # discharge is the default
+    assert result.loc[0, "comorbidity_date"] == pd.Timestamp("2025-01-10")
+    assert result.loc[0, "comorbidity_date_source"] == "spell_discharge_date"
+
+
+def test_discharge_fallback_requires_discharge_date():
+    diagnoses = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A"], "diagnosis_code_icd": ["I21"],
+    })
+    spells = pd.DataFrame({
+        "subject": ["s1"], "spell_identifier": ["A"], "admission_date": ["2025-01-01"],
+    })
+    with pytest.raises(ValueError, match="discharge_date"):
+        clean_diagnoses(diagnoses, spells)
+

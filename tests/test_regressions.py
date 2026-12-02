@@ -102,3 +102,4 @@ def test_cutoff_cannot_collide_with_join_or_evidence_fields(cohort_df, cutoff_co
     evidence = pd.DataFrame({"subject": ["s1"], "comorbidity": ["dementia"], "comorbidity_date": ["2024-01-01"]})
     with pytest.raises(ValueError, match="separate cohort date column"):
         build_comorbidity_features(cohort_df, [evidence], cutoff_col=cutoff_col)
+

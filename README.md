@@ -60,11 +60,14 @@ iCARE tables first (for example from Snowflake), then pass them to the package.
 
 - Works with any combination of the three evidence tables
 - Copes with missing fields, e.g. diagnoses without SNOMED codes or dates;
-  undated diagnoses fall back to the spell's admission date when a
-  `spell_identifier` is present
+  undated diagnoses fall back to the spell's admission (or discharge) date
+  when a `spell_identifier` is present
+- `spells_df` to date diagnoses from all of a patient's spells, not only the
+  cohort's
 - Standard iCARE column names work as-is; other names can be mapped with
   `column_map`
-- Choice of evidence cutoff: before discharge (default) or before admission
+- Choice of evidence cutoff: before discharge (default), before admission, or
+  before admission + 24 hours
 - Optional weighted CCI score (no age adjustment)
 - Never changes your input DataFrames; it works on copies
 
@@ -227,6 +230,7 @@ the cutoff date is excluded.
 | `cutoff` | Evidence counted | Trade-off |
 |---|---|---|
 | `"discharge"` (default) | Before discharge, including codes recorded during the stay | Captures long-standing conditions first coded during the admission, but can also include conditions that began during the stay |
+| `"admission_24h"` | Before admission + 24 hours | Adds conditions recorded early in the stay (most likely pre-existing), while leaving out most of what happens later |
 | `"admission"` | Before admission only | Avoids conditions that began during the stay (important for prediction models), but misses long-standing conditions first coded during the admission |
 
 Choose based on your research question, and report which cutoff you used.
@@ -238,6 +242,26 @@ features = build_comorbidity_table(cohort, diagnoses_df=diagnoses, cutoff="admis
 For example, with the quick-start admission (1–5 March 2024), a prescription
 dated 3 March 2024 was recorded during the stay: it is counted with
 `cutoff="discharge"` but not with `cutoff="admission"`.
+
+### Undated diagnoses: pass dates for all spells
+
+Most iCARE diagnoses have no date of their own, so they are given their
+spell's date. By default those dates come from the cohort table, so undated
+diagnoses from a patient's **other** admissions are dropped and comorbidities
+are underestimated. Pass the dates of **all** of your patients' spells (from
+`icare_episodes_anon`) as `spells_df`:
+
+```python
+features = build_comorbidity_table(
+    cohort, diagnoses_df=diagnoses, spells_df=all_spells,
+)
+```
+
+Undated diagnoses are given their spell's **discharge** date, because ICD-10
+codes are usually assigned at the end of the stay. With `cutoff="discharge"`,
+undated codes from the cohort spell itself still count. Pass
+`date_fallback="admission"` to use the admission date instead (the behaviour
+before 0.2.0).
 
 ## How codes are mapped and scored
 

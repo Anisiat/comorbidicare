@@ -192,6 +192,9 @@ def map_codes_to_comorbidities(
         "comorbidity",
         "comorbidity_date",
     ]
+    # Keep the spell, when known, so evidence can be matched to its own spell.
+    if "spell_identifier" in df.columns:
+        output_columns.insert(1, "spell_identifier")
 
     return df[output_columns].reset_index(drop=True)
 

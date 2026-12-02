@@ -93,7 +93,7 @@ def test_features_signature_uses_fixed_schema():
     import inspect
 
     assert list(inspect.signature(build_comorbidity_features).parameters) == [
-        "cohort_df", "evidence_tables", "cci_score", "cutoff_col",
+        "cohort_df", "evidence_tables", "cci_score", "cutoff_col", "include_same_spell",
     ]
 
 

@@ -58,6 +58,7 @@ def build_comorbidity_features(
     evidence_tables: list[pd.DataFrame],
     cci_score: bool = False,
     cutoff_col: str = "discharge_date",
+    include_same_spell: bool = False,
 ) -> pd.DataFrame:
     """Build spell-level binary comorbidity features from mapped evidence.
 
@@ -78,6 +79,10 @@ def build_comorbidity_features(
 
     cutoff_col : str, default="discharge_date"
         Cohort date column defining the evidence cutoff, e.g. admission_date.
+    include_same_spell : bool, default=False
+        Also count evidence from the cohort spell itself, whatever its date.
+        Needs a ``spell_identifier`` column in the evidence tables; rows
+        without one are compared by date only.
 
     Returns
     -------
@@ -137,9 +142,19 @@ def build_comorbidity_features(
             )
 
 
-    # Combine evidence from all available sources.
+    # Combine evidence from all available sources, keeping the spell when known.
+    def _with_spell(table):
+        out = table[required_evidence_columns].copy()
+        # Explicit string dtype, so tables without spells concatenate cleanly.
+        out["evidence_spell_identifier"] = (
+            table["spell_identifier"].astype("string")
+            if "spell_identifier" in table.columns
+            else pd.Series(pd.NA, index=table.index, dtype="string")
+        )
+        return out
+
     evidence = pd.concat(
-        [table[required_evidence_columns] for table in evidence_tables],
+        [_with_spell(table) for table in evidence_tables],
         ignore_index=True,
     )
 
@@ -158,6 +173,9 @@ def build_comorbidity_features(
         if cohort[column].isna().any():
             raise ValueError(f"cohort_df contains missing {column} identifiers.")
     evidence["subject"] = _clean_identifier(evidence["subject"])
+    evidence["evidence_spell_identifier"] = _clean_identifier(
+        evidence["evidence_spell_identifier"]
+    )
 
     # Each subject/spell must have exactly one cutoff, or evidence could leak
     # across contradictory copies of the same output row.
@@ -200,9 +218,13 @@ def build_comorbidity_features(
         )
 
     # Only evidence strictly before the spell cutoff contributes.
-    past_evidence = evidence[
-        evidence['comorbidity_date'] < evidence[cutoff_col]
-    ].copy()
+    keep = evidence['comorbidity_date'] < evidence[cutoff_col]
+    if include_same_spell:
+        same_spell = (
+            evidence["evidence_spell_identifier"] == evidence["spell_identifier"]
+        ).fillna(False).astype(bool)
+        keep = keep | same_spell
+    past_evidence = evidence[keep].copy()
 
     # Multiple codes/sources for the same comorbidity only need to
     # contribute one positive flag.

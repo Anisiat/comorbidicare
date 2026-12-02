@@ -81,39 +81,48 @@ datetime64[ns]
     pandas 2.3 shows the date type as `datetime64[ns]`. pandas 3 may show a
     different time unit, such as `datetime64[us]`. Both are real dates.
 
-### Fill missing diagnosis dates from the admission date
+### Fill missing diagnosis dates from the spell's dates
 
 Two of the three rows above have no usable date. If a diagnosis belongs to a
-spell, the spell's admission date is a reasonable stand-in. Pass the cohort's
-spell dates to `clean_diagnoses`:
+spell, a date of that spell is a reasonable stand-in. ICD-10 codes are usually
+assigned at the end of the stay, so the default is the spell's **discharge**
+date. Pass the spell dates to `clean_diagnoses`, for **all** of the patients'
+spells, not only the ones you are analysing:
 
 ```python
 spells = pd.DataFrame({
     "subject": ["p1", "p2"],
     "spell_identifier": ["s1", "s2"],
     "admission_date": ["2024-03-01", "2024-04-10"],
+    "discharge_date": ["2024-03-05", "2024-04-15"],
 })
 
-filled = clean_diagnoses(raw_dx, spell_admission_dates_df=spells)
+filled = clean_diagnoses(raw_dx, spell_dates_df=spells)
 print(filled[["diagnosis_code_icd", "diagnosis_date", "comorbidity_date", "comorbidity_date_source"]])
 ```
 
 ```text
   diagnosis_code_icd diagnosis_date comorbidity_date comorbidity_date_source
 0               I210     2023-01-15       2023-01-15          diagnosis_date
-1               I509            NaT       2024-03-01    spell_admission_date
-2               E119            NaT       2024-04-10    spell_admission_date
+1               I509            NaT       2024-03-05    spell_discharge_date
+2               E119            NaT       2024-04-15    spell_discharge_date
 ```
 
-`comorbidity_date` uses the diagnosis date when there is one and the admission
-date when there isn't. `comorbidity_date_source` records which was used, so you
+`comorbidity_date` uses the diagnosis date when there is one and the spell's
+discharge date when there isn't. `comorbidity_date_source` records which was used, so you
 can always tell a real date from a filled-in one. The diagnoses table must
 include `spell_identifier`.
 
+To fill with the admission date instead, pass `date_fallback="admission"`
+(the behaviour before 0.2.0). The source is then `spell_admission_date`, and
+`spells` only needs `admission_date`.
+
 !!! warning "Filled dates are approximate"
-    A diagnosis given the admission date is treated as recorded on that day. With
-    `cutoff="admission"`, evidence dated exactly on the cutoff is excluded, so
-    these rows won't count. With the default discharge cutoff, they will.
+    A diagnosis given its spell's discharge date is treated as recorded on that
+    day. For the spell being scored, that day is on or after every cutoff, so
+    `build_comorbidity_features` would leave these rows out. The pipeline
+    counts them with `cutoff="discharge"` because they belong to that spell;
+    see [How the cutoff interacts with the date fallback](../explanation/pipeline-and-cutoff.md#how-the-cutoff-interacts-with-the-date-fallback).
 
 ## 2. Map codes to Charlson conditions
 

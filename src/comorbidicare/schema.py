@@ -14,6 +14,10 @@ DEFAULT_COLUMN_MAP = {
     "cohort": {name: name for name in (
         "subject", "spell_identifier", "admission_date", "discharge_date",
     )},
+    # Optional: all of the patients' spells, used only to date undated diagnoses.
+    "spells": {name: name for name in (
+        "subject", "spell_identifier", "admission_date", "discharge_date",
+    )},
     "diagnoses": {name: name for name in (
         "subject", "spell_identifier", "diagnosis_code_icd", "diagnosis_code_snomed",
         "diagnosis_date", "diagnosis_desc_icd", "diagnosis_desc_snomed",
@@ -67,7 +71,7 @@ def standardise_columns(
     ----------
     df : pd.DataFrame
         Raw input table. It is not modified.
-    table : {"cohort", "diagnoses", "prescriptions", "problems"}
+    table : {"cohort", "spells", "diagnoses", "prescriptions", "problems"}
         Which input table ``df`` is. Selects the canonical names and the
         required columns.
     column_map : dict, optional
@@ -122,6 +126,8 @@ def standardise_columns(
     # is required. Diagnosis spell IDs are optional and enable admission fallback.
     required = {
         "cohort": set(DEFAULT_COLUMN_MAP["cohort"]),
+        # The date column needed depends on date_fallback; the pipeline checks it.
+        "spells": {"subject", "spell_identifier"},
         "diagnoses": DIAGNOSIS_REQUIRED,
         "prescriptions": PRESCRIPTION_REQUIRED,
         "problems": PROBLEM_REQUIRED,
