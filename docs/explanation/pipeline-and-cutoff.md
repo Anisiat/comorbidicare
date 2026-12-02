@@ -81,7 +81,7 @@ came from:
 | `comorbidity_date` | The date of the evidence |
 
 !!! tip "Stack all evidence tables"
-      Because the columns match, the tables can simply be stacked into one long
+      Because the column names  match, the tables can simply be stacked into one long
       table. Feature building does this for you: you pass the evidence tables as a
       list. The combined table is used internally and is not returned.
 
@@ -125,6 +125,13 @@ condition was known by then.
 
 Without `spell_identifier`, or if the spell isn't in the cohort, diagnoses
 without a date are left out.
+
+!!! warning "Spells outside the cohort lose their undated diagnoses"
+    If your cohort holds only some of each patient's spells, undated
+    diagnoses from their other admissions are dropped, and comorbidities are
+    underestimated. Pull spell IDs, admission and discharge dates for **all**
+    of your patients' spells; see
+    [Prepare iCARE tables](../how-to/prepare-icare-tables.md).
 
 ## Choosing a cutoff
 

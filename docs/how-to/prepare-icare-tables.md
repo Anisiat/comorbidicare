@@ -41,6 +41,24 @@ extract is too big.
     present, a missing date is filled with that spell's admission date from
     the cohort table. Without it, diagnoses with no date can't be used.
 
+!!! warning "Pull spell dates for **all** of your patients' spells"
+    Undated diagnoses can only be dated if their spell's dates are known. If
+    you only extract the spells in your analysis (for example, elective
+    surgical admissions), undated diagnoses from the patients' **other**
+    admissions can't be dated and are silently dropped. Past comorbidities
+    are then missed and `cci_score` is underestimated, most of all with
+    `cutoff="admission"`.
+
+    So when you query iCARE, pull `spell_identifier`, `admission_date` and
+    `discharge_date` for **every** spell of your patients (from
+    `icare_episodes_anon`), not only the spells you are analysing.
+
+    `build_comorbidity_table` currently takes spell dates only from the
+    cohort table ([issue #6](https://github.com/Anisiat/comorbidicare/issues/6)).
+    Until that is fixed, run the steps separately and pass the all-spells
+    table to `clean_diagnoses(spell_admission_dates_df=...)`; see
+    [Run the steps separately](run-steps-separately.md).
+
 ## 3. Build the cohort table
 
 The cohort table is the anchor and lists the patient admissions you want to score or get comorbidity information for, one row per spell:
