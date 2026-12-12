@@ -1,7 +1,7 @@
 import pandas as pd
 
 from ._loaders import load_mapping
-from ..cleaning._utils import _parse_dates, _clean_snomed_codes
+from ..cleaning._utils import _parse_dates, _clean_snomed_codes, _warn_if_float_codes_lost_digits
 
 
 
@@ -171,6 +171,7 @@ def map_codes_to_comorbidities(
         mapping_df = mapping_df.copy()
         mapping_df["snomed_code"] = _clean_snomed_codes(mapping_df["snomed_code"])
         snomed_lookup = _get_exact_lookup(mapping_df, "snomed_code")
+        _warn_if_float_codes_lost_digits(df[code_col], "input", code_col)
         df["comorbidity"] = _clean_snomed_codes(df[code_col]).map(
             lambda x: _match_exact(x, snomed_lookup)
         )

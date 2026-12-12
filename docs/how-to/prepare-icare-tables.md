@@ -97,6 +97,27 @@ features = build_comorbidity_table(
     numbers, the last digits can be lost and the codes no longer match. Use
     `dtype={...: str}` as above.
 
+    Since iCARE data model v2.0, columns keep their real types, so a SNOMED
+    column with missing values can arrive in pandas as floats. Floats are
+    exact only up to 2**53 (about 16 digits). comorbidicare warns when it
+    finds a longer float code. Cast the code columns to text in your
+    Snowflake query instead:
+
+    ```sql
+    SELECT subject, spell_identifier,
+           diagnosis_code_icd,
+           diagnosis_code_snomed::VARCHAR AS diagnosis_code_snomed,
+           diagnosis_date
+    FROM icare_episodes_diagnosis_anon
+    ```
+
+    Converting the floats in pandas afterwards can't recover the lost digits.
+
+!!! note "Missing values"
+    iCARE v2.0 stores missing values as real NULLs, while older extracts
+    used the text `'None'`. comorbidicare treats both as missing, so either
+    kind of extract works.
+
 Column names are matched without regard to case or surrounding spaces, so
 `SUBJECT` works as well as `subject`. 
 

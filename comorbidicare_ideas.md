@@ -274,6 +274,14 @@ Move the weights, the hierarchy and the age adjustment into `scoring.py` with a 
 
 ---
 
+## G. iCARE data model v2.0 (dictionary dated 23 Nov 2026)
+
+- **Outpatient diagnoses** (`icare_outpatient_diagnosis_anon`), on hold until we have access. Plan: new `outpatient_diagnoses_df` argument; default map `diagnosis_date` -> `diagnosis_dt`; reuse the diagnosis cleaner but skip the inpatient spell-date fallback; label the evidence source as outpatient. Minor version bump.
+- **SNOMED as float:** with typed columns, a numeric SNOMED column with NULLs becomes `float64` and codes over ~16 digits lose precision. Warn or raise on float SNOMED input; tell users to cast to VARCHAR in SQL.
+- **True NULLs** instead of `'None'` text: already handled by the cleaners. Just add a test with typed input and a docs note.
+
+---
+
 ## Useful to know
 
 - I checked your ICD-10 mapping against **comorbidipy** (another open-source Quan implementation) on 123 real admissions from the MIMIC-IV demo. Every flag on every admission matched. The mapping is right.

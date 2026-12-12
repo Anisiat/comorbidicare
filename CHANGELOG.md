@@ -3,6 +3,20 @@
 All notable changes to comorbidicare are listed here, newest first.
 Versions follow [semantic versioning](https://semver.org/).
 
+## 0.2.1 (2026-12-12)
+
+### Added
+
+- Warning when SNOMED CT codes in diagnoses, problems or `map_codes_to_comorbidities`
+  input are stored as floats too long to be exact (over 2**53). This can
+  happen with iCARE data model v2.0, which keeps real column types. The
+  warning shows the SQL cast to text that fixes it.
+
+### Docs
+
+- Explain the iCARE v2.0 changes (true NULLs, typed columns) in
+  "Prepare iCARE tables".
+
 ## 0.2.0 (2026-12-02)
 
 Changes raised in feedback on the 2 December 2026 presentation.

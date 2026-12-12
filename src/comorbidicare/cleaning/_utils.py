@@ -1,5 +1,6 @@
 """Shared helpers for cleaning source tables."""
 
+import warnings
 from numbers import Real, Integral
 
 import pandas as pd
@@ -39,6 +40,34 @@ def _parse_dates(values: pd.Series) -> pd.Series:
     before input. Invalid values become NaT, as in the public cleaners.
     """
     return pd.to_datetime(values, errors="coerce", format="mixed", utc=True).dt.tz_localize(None)
+
+
+# Largest whole number a float64 is guaranteed to hold exactly (about 9 x 10^15).
+_FLOAT_EXACT_LIMIT = 2**53
+
+
+def _warn_if_float_codes_lost_digits(values: pd.Series, table: str, column: str) -> None:
+    """Warn when SNOMED codes stored as floats are too long to be exact.
+
+    A numeric code column with missing values loads into pandas as float64.
+    Codes above 2**53 can't be stored exactly, so their last digits are
+    already wrong and they won't match. Shorter float codes are exact and
+    are converted safely by ``_clean_snomed_codes``.
+    """
+    # Works for float columns and for object columns holding Python floats.
+    floats = [v for v in values if isinstance(v, float) and v == v]  # v == v drops NaN
+    if not any(abs(v) > _FLOAT_EXACT_LIMIT for v in floats):
+        return
+    warnings.warn(
+        f"{table} column '{column}' is stored as floats. Floats only hold whole "
+        "numbers exactly up to 2**53 (about 16 digits), so longer SNOMED codes "
+        "have already lost digits and won't match. Load the column as text, "
+        f"e.g. in SQL:\n    SELECT {column}::VARCHAR AS {column}, ...\n"
+        f"or when reading a file in pandas: dtype={{'{column}': str}}. "
+        "Converting the floats afterwards can't recover the lost digits.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def _clean_snomed_codes(values: pd.Series) -> pd.Series:

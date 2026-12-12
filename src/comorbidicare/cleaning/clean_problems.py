@@ -1,6 +1,12 @@
 import pandas as pd
 
-from ._utils import _clean_identifier, _clean_optional_string, _parse_dates, _clean_snomed_codes
+from ._utils import (
+    _clean_identifier,
+    _clean_optional_string,
+    _clean_snomed_codes,
+    _parse_dates,
+    _warn_if_float_codes_lost_digits,
+)
 
 REQUIRED_COLUMNS = frozenset(
     {
@@ -36,6 +42,12 @@ def clean_problems(problems_df: pd.DataFrame) -> pd.DataFrame:
     ValueError
         If required columns are missing, normalised column names are
         duplicated, or subject identifiers are missing.
+
+    Warns
+    -----
+    UserWarning
+        If ``problem_code`` holds floats above 2**53, which have already lost
+        digits. Load the column as text instead, e.g. ``::VARCHAR`` in SQL.
     """
 
     # Normalise column names on a copy.
@@ -59,6 +71,7 @@ def clean_problems(problems_df: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Problem records contain missing subject identifiers.")
 
     # Preserve codes as text and clean optional descriptions.
+    _warn_if_float_codes_lost_digits(df["problem_code"], "problems", "problem_code")
     df["problem_code"] = _clean_snomed_codes(df["problem_code"])
 
     if "problem_desc" in df.columns:

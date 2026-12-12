@@ -1,5 +1,7 @@
 """Regression coverage for input and temporal edge cases found in the final review."""
 
+import warnings
+
 import pandas as pd
 import pytest
 
@@ -103,3 +105,47 @@ def test_cutoff_cannot_collide_with_join_or_evidence_fields(cohort_df, cutoff_co
     with pytest.raises(ValueError, match="separate cohort date column"):
         build_comorbidity_features(cohort_df, [evidence], cutoff_col=cutoff_col)
 
+
+
+# iCARE v2.0 keeps real types, so a numeric SNOMED column with NULLs loads as
+# float64. Codes above 2**53 lose their last digits and silently fail to match.
+LONG_FLOAT_CODE = 1234567891234567891.0  # 19 digits: already inexact as a float
+
+
+@pytest.mark.parametrize("make_table, clean", [
+    (lambda codes: pd.DataFrame({"subject": ["s1", "s2"], "diagnosis_code_snomed": codes,
+                                 "diagnosis_date": ["2024-01-01", None]}), clean_diagnoses),
+    (lambda codes: pd.DataFrame({"subject": ["s1", "s2"], "problem_code": codes,
+                                 "problem_dt_tm": ["2024-01-01", None]}), clean_problems),
+])
+def test_long_float_snomed_codes_warn_with_sql_fix(make_table, clean):
+    with pytest.warns(UserWarning, match="::VARCHAR"):
+        clean(make_table([LONG_FLOAT_CODE, None]))
+
+
+def test_long_float_snomed_codes_warn_in_mapping():
+    raw = pd.DataFrame({"subject": ["s1"], "code": [LONG_FLOAT_CODE], "date": ["2024-01-01"]})
+    with pytest.warns(UserWarning, match="lost digits"):
+        map_codes_to_comorbidities(raw, "code", "snomed", "date")
+
+
+def test_short_float_snomed_codes_do_not_warn():
+    # Normal-length codes are exact as floats, so there is nothing to warn about.
+    diagnoses = pd.DataFrame({"subject": ["s1", "s2"], "diagnosis_code_snomed": [195967001.0, None],
+                              "diagnosis_date": ["2024-01-01", None]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = clean_diagnoses(diagnoses)
+    assert result["diagnosis_code_snomed"].iloc[0] == "195967001"
+
+
+def test_typed_input_with_true_nulls_is_cleaned():
+    # iCARE v2.0: dates as datetimes, codes as nullable integers, NULLs as NA.
+    diagnoses = pd.DataFrame({
+        "subject": ["s1", "s1"],
+        "diagnosis_code_snomed": pd.array([195967001, None], dtype="Int64"),
+        "diagnosis_date": pd.to_datetime(["2024-01-01", None]),
+    })
+    result = clean_diagnoses(diagnoses)
+    assert result["diagnosis_code_snomed"].dropna().tolist() == ["195967001"]
+    assert result["comorbidity_date"].dropna().tolist() == [pd.Timestamp("2024-01-01")]

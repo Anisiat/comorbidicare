@@ -2,7 +2,13 @@ from typing import Literal
 
 import pandas as pd
 
-from ._utils import _clean_identifier, _clean_optional_string, _parse_dates, _clean_snomed_codes
+from ._utils import (
+    _clean_identifier,
+    _clean_optional_string,
+    _clean_snomed_codes,
+    _parse_dates,
+    _warn_if_float_codes_lost_digits,
+)
 
 
 REQUIRED_COLUMNS = frozenset({"subject"})
@@ -71,6 +77,12 @@ def clean_diagnoses(
     The ``comorbidity_date_source`` column indicates which source was used.
 
     A valid comorbidity date is not required and can be returned as NaT if both diagnosis and admission dates are missing.
+
+    Warns
+    -----
+    UserWarning
+        If ``diagnosis_code_snomed`` holds floats above 2**53, which have already lost
+        digits. Load the column as text instead, e.g. ``::VARCHAR`` in SQL.
     """
 
     if date_fallback not in ("admission", "discharge"):
@@ -106,6 +118,10 @@ def clean_diagnoses(
     df["subject"] = _clean_identifier(df["subject"])
     if df["subject"].isna().any():
         raise ValueError("Diagnosis records contain missing subject identifiers.")
+
+    # Check before codes are turned into text, while floats are still floats.
+    if "diagnosis_code_snomed" in df.columns:
+        _warn_if_float_codes_lost_digits(df["diagnosis_code_snomed"], "diagnoses", "diagnosis_code_snomed")
 
     # Clean available codes, descriptions and spell identifiers.
     for column in (
